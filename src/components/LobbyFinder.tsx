@@ -188,6 +188,35 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
     }
   }, [selectedLogin, feedScanned, feedLoading, fetchFeedBatch]);
 
+  // Progressively auto-chain next 12-player batch after current batch renders
+  useEffect(() => {
+    if (
+      selectedLogin ||
+      feedScanned === 0 ||
+      !feedHasMore ||
+      feedLoading ||
+      feedLoadingMore ||
+      feedRateLimited
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      fetchFeedBatch(feedNextOffset, true, false);
+    }, 800);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    selectedLogin,
+    feedScanned,
+    feedHasMore,
+    feedLoading,
+    feedLoadingMore,
+    feedRateLimited,
+    feedNextOffset,
+    fetchFeedBatch,
+  ]);
+
   // Fetch when selectedLogin changes
   useEffect(() => {
     if (selectedLogin) {
@@ -440,20 +469,21 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
             )}
 
             {feedHasMore && !feedLoading && (
-              <div className="flex justify-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => fetchFeedBatch(feedNextOffset, true, false)}
-                  disabled={feedLoadingMore}
-                  className="inline-flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-gold)] disabled:opacity-50"
-                >
-                  {feedLoadingMore && (
+              <div className="flex flex-col items-center gap-2 pt-1">
+                {feedLoadingMore ? (
+                  <p className="inline-flex items-center gap-2 font-mono text-xs text-[var(--accent-gold)]">
                     <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  )}
-                  {feedLoadingMore
-                    ? 'Cargando siguiente bloque…'
-                    : 'Cargar siguiente bloque (12 más)'}
-                </button>
+                    Cargando siguiente bloque (evitando denegación de tráfico)…
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fetchFeedBatch(feedNextOffset, true, false)}
+                    className="inline-flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
+                  >
+                    {feedRateLimited ? 'Reanudar carga' : 'Cargar siguiente bloque (12 más)'}
+                  </button>
+                )}
               </div>
             )}
           </section>
