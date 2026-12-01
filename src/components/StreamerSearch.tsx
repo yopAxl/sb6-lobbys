@@ -26,6 +26,7 @@ export function StreamerSearch({
 }: StreamerSearchProps) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(24);
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -60,7 +61,7 @@ export function StreamerSearch({
   const filtered = useMemo(() => {
     const q = normalizeText(query);
     if (!q) {
-      return ALL_STREAMERS.slice(0, 12);
+      return ALL_STREAMERS;
     }
 
     const scored: { streamer: Streamer; score: number }[] = [];
@@ -79,8 +80,20 @@ export function StreamerSearch({
     }
 
     scored.sort((a, b) => a.score - b.score || a.streamer.displayName.localeCompare(b.streamer.displayName));
-    return scored.slice(0, 18).map((item) => item.streamer);
+    return scored.map((item) => item.streamer);
   }, [query]);
+
+  const visibleStreamers = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+
+  function handleListScroll(e: React.UIEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
+      setVisibleCount((prev) => Math.min(prev + 24, filtered.length));
+    }
+  }
 
   const recentStreamers = useMemo(
     () =>
@@ -113,6 +126,7 @@ export function StreamerSearch({
             value={query}
             onValueChange={(val) => {
               setQuery(val);
+              setVisibleCount(24);
               setOpen(true);
             }}
             onFocus={() => setOpen(true)}
@@ -150,52 +164,59 @@ export function StreamerSearch({
 
         {open && (
           <Command.List
+            onScroll={handleListScroll}
             aria-label="Resultados de streamers"
             className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 max-h-80 overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5 shadow-2xl"
           >
-            {filtered.length === 0 ? (
+            {visibleStreamers.length === 0 ? (
               <div className="px-3 py-6 text-center text-sm text-[var(--text-secondary)]">
                 No se encontró ningún participante con &ldquo;{query}&rdquo;.
               </div>
             ) : (
-              filtered.map((streamer) => {
-                const isSelected = streamer.login === selectedLogin;
-                return (
-                  <Command.Item
-                    key={streamer.login}
-                    value={`${streamer.login} ${streamer.displayName} ${streamer.riotId}`}
-                    onSelect={() => handlePick(streamer)}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition-colors aria-selected:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        aria-hidden="true"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-base)] font-display text-xs font-bold text-[var(--accent-gold)]"
-                      >
-                        {getInitials(streamer.displayName)}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate font-medium text-[var(--text-primary)]">
-                            {streamer.displayName}
-                          </span>
-                          {isSelected && (
-                            <span className="rounded bg-[var(--accent-gold)]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-gold)]">
-                              ACTIVO
+              <>
+                {visibleStreamers.map((streamer) => {
+                  const isSelected = streamer.login === selectedLogin;
+                  return (
+                    <Command.Item
+                      key={streamer.login}
+                      value={`${streamer.login} ${streamer.displayName} ${streamer.riotId}`}
+                      onSelect={() => handlePick(streamer)}
+                      className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition-colors aria-selected:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          aria-hidden="true"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-base)] font-display text-xs font-bold text-[var(--accent-gold)]"
+                        >
+                          {getInitials(streamer.displayName)}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-medium text-[var(--text-primary)]">
+                              {streamer.displayName}
                             </span>
-                          )}
+                            {isSelected && (
+                              <span className="rounded bg-[var(--accent-gold)]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-gold)]">
+                                ACTIVO
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate font-mono text-xs text-[var(--text-muted)]">
+                            @{streamer.login}
+                          </p>
                         </div>
-                        <p className="truncate font-mono text-xs text-[var(--text-muted)]">
-                          @{streamer.login}
-                        </p>
                       </div>
-                    </div>
-                    <span className="shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2 py-0.5 font-mono text-xs text-[var(--text-secondary)]">
-                      {streamer.riotId}
-                    </span>
-                  </Command.Item>
-                );
-              })
+                      <span className="shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2 py-0.5 font-mono text-xs text-[var(--text-secondary)]">
+                        {streamer.riotId}
+                      </span>
+                    </Command.Item>
+                  );
+                })}
+                <div className="border-t border-[var(--border-subtle)]/70 px-3 py-1.5 text-center font-mono text-[11px] text-[var(--text-muted)]">
+                  Mostrando {visibleStreamers.length} de {filtered.length} participantes
+                  {visibleStreamers.length < filtered.length ? ' · Desliza para ver más' : ''}
+                </div>
+              </>
             )}
           </Command.List>
         )}

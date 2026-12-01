@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  ArrowLeft,
   Check,
   ExternalLink,
   Radio,
@@ -10,9 +11,11 @@ import {
   ShieldCheck,
   Swords,
   Tv,
+  Users,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { FeedItem, FeedResponse } from '@/app/api/feed/route';
 import { MatchupCard } from '@/components/MatchupCard';
 import { StreamerSearch } from '@/components/StreamerSearch';
 import { WatchModal } from '@/components/WatchModal';
@@ -39,6 +42,14 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
   const [secondsAgo, setSecondsAgo] = useState<number>(0);
   const [watchTarget, setWatchTarget] = useState<LobbyParticipant | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  // Live feed state (shown on home screen when no streamer is selected)
+  const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
+  const [feedLoading, setFeedLoading] = useState(false);
+  const [feedLoadingMore, setFeedLoadingMore] = useState(false);
+  const [feedNextOffset, setFeedNextOffset] = useState(0);
+  const [feedHasMore, setFeedHasMore] = useState(true);
+  const [feedScanned, setFeedScanned] = useState(0);
 
   // Load recent searches from localStorage
   useEffect(() => {
@@ -117,6 +128,42 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
     }
   }, []);
 
+  const fetchFeed = useCallback(async (offset = 0, append = false) => {
+    if (append) {
+      setFeedLoadingMore(true);
+    } else {
+      setFeedLoading(true);
+    }
+    try {
+      const res = await fetch(`/api/feed?offset=${offset}&limit=20`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = (await res.json()) as FeedResponse;
+      setFeedItems((prev) => {
+        const merged = append ? [...prev, ...json.items] : json.items;
+        const unique = new Map<string, FeedItem>();
+        for (const item of merged) {
+          unique.set(item.streamer.login, item);
+        }
+        return Array.from(unique.values()).sort((a, b) => b.lobbyCount - a.lobbyCount);
+      });
+      setFeedNextOffset(json.nextOffset);
+      setFeedHasMore(json.hasMore);
+      setFeedScanned((prev) => (append ? prev + json.scanned : json.scanned));
+    } catch {
+      // Ignore feed errors silently
+    } finally {
+      setFeedLoading(false);
+      setFeedLoadingMore(false);
+    }
+  }, []);
+
+  // Load initial feed when on home screen
+  useEffect(() => {
+    if (!selectedLogin && feedItems.length === 0) {
+      fetchFeed(0, false);
+    }
+  }, [selectedLogin, feedItems.length, fetchFeed]);
+
   // Fetch when selectedLogin changes
   useEffect(() => {
     if (selectedLogin) {
@@ -143,6 +190,14 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
   function handleSelectStreamer(streamer: Streamer) {
     setSelectedLogin(streamer.login);
     router.replace(`/?player=${encodeURIComponent(streamer.login)}`, { scroll: false });
+  }
+
+  function handleGoHome() {
+    setSelectedLogin(null);
+    setData(null);
+    setErrorMsg(null);
+    setWatchTarget(null);
+    router.replace('/', { scroll: false });
   }
 
   async function handleCopyShareUrl() {
@@ -177,7 +232,11 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
     <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 py-6 sm:px-6 sm:py-8">
       {/* Header */}
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-5">
-        <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={handleGoHome}
+          className="flex items-center gap-3 text-left transition-opacity hover:opacity-90"
+        >
           <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--accent-gold)]/40 bg-[var(--accent-gold)]/10 font-display text-sm font-bold text-[var(--accent-gold)]">
             SB6
           </div>
@@ -189,7 +248,7 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
               {ALL_STREAMERS.length} participantes registrados · Región LA1
             </p>
           </div>
-        </div>
+        </button>
 
         <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 font-mono text-xs text-[var(--text-secondary)]">
           <Radio className="h-3.5 w-3.5 text-[var(--ally-fg)]" aria-hidden="true" />
@@ -209,38 +268,145 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
 
       {/* Live status region */}
       <main className="flex-1" aria-live="polite">
-        {/* Empty State */}
-        {!selectedLogin && !loading && (
-          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-6 sm:p-8">
-            <div className="max-w-2xl">
-              <h2 className="font-display text-lg font-bold text-[var(--text-primary)] sm:text-xl">
-                ¿Quién comparte sala en SoloBoom ahora mismo?
-              </h2>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-                Busca cualquier participante por su <span className="font-mono text-[var(--text-primary)]">Riot ID</span>, nombre o canal de Twitch para ver si está en partida, quiénes son sus aliados o enemigos del torneo y abrir ambos streams lado a lado.
-              </p>
+        {selectedLogin && (
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={handleGoHome}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Volver al inicio
+            </button>
+          </div>
+        )}
 
-              <div className="mt-5">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Prueba rápida
+        {/* Home Live Feed (when no streamer is selected) */}
+        {!selectedLogin && !loading && (
+          <section className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-[var(--text-primary)] sm:text-xl">
+                  Partidas activas ahora
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)] sm:text-sm">
+                  {feedScanned > 0
+                    ? `Revisados ${feedScanned} de ${ALL_STREAMERS.length} participantes · Haz clic en una card para ver el lobby`
+                    : 'Buscando participantes en partida…'}
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  {quickStreamers.map((s) => (
-                    <button
-                      key={s.login}
-                      type="button"
-                      onClick={() => handleSelectStreamer(s)}
-                      className="inline-flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-gold)] hover:text-[var(--accent-gold)]"
-                    >
-                      <span>{s.displayName}</span>
-                      <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                        {s.riotId}
-                      </span>
-                    </button>
-                  ))}
-                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => fetchFeed(0, false)}
+                disabled={feedLoading}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${feedLoading ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                Actualizar
+              </button>
             </div>
+
+            {feedLoading ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="h-28 animate-pulse rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70"
+                  />
+                ))}
+              </div>
+            ) : feedItems.length === 0 ? (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-6">
+                <p className="text-sm text-[var(--text-secondary)]">
+                  No se detectaron partidas activas en este bloque. Puedes cargar el siguiente bloque o buscar un streamer arriba.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {feedItems.map((item) => {
+                  const hasMates = item.lobbyCount > 0;
+                  return (
+                    <button
+                      key={item.streamer.login}
+                      type="button"
+                      onClick={() => handleSelectStreamer(item.streamer)}
+                      className={`flex flex-col justify-between gap-3 rounded-lg border p-4 text-left transition-colors ${
+                        hasMates
+                          ? 'border-[var(--accent-gold)]/50 bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-elevated)]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-display text-base font-bold text-[var(--text-primary)]">
+                            {item.streamer.displayName}{' '}
+                            <span className="font-sans text-sm font-normal text-[var(--text-secondary)]">
+                              {hasMates
+                                ? `está en partida con ${item.lobbyCount} ${
+                                    item.lobbyCount === 1 ? 'streamer' : 'streamers'
+                                  }`
+                                : 'está en partida (sin otros SB6)'}
+                            </span>
+                          </p>
+                          <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
+                            {item.streamer.riotId}
+                            {item.champion ? ` · ${item.champion}` : ''}
+                            {item.rank ? ` · ${item.rank}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                            hasMates
+                              ? 'border-[var(--accent-gold)]/50 bg-[var(--accent-gold)]/15 text-[var(--accent-gold)]'
+                              : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          <Users className="h-3 w-3" aria-hidden="true" />
+                          {item.lobbyCount}
+                        </span>
+                      </div>
+
+                      {hasMates && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          {item.enemiesCount > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded border border-[var(--enemy-border)] bg-[var(--enemy-bg)] px-2 py-0.5 font-medium text-[var(--enemy-fg)]">
+                              <Swords className="h-3 w-3" aria-hidden="true" />
+                              {item.enemiesCount}{' '}
+                              {item.enemiesCount === 1 ? 'enemigo' : 'enemigos'}
+                            </span>
+                          )}
+                          {item.alliesCount > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded border border-[var(--ally-border)] bg-[var(--ally-bg)] px-2 py-0.5 font-medium text-[var(--ally-fg)]">
+                              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                              {item.alliesCount} {item.alliesCount === 1 ? 'aliado' : 'aliados'}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {feedHasMore && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => fetchFeed(feedNextOffset, true)}
+                  disabled={feedLoadingMore}
+                  className="inline-flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-gold)] disabled:opacity-50"
+                >
+                  {feedLoadingMore && (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  )}
+                  {feedLoadingMore ? 'Buscando más partidas…' : 'Cargar más participantes'}
+                </button>
+              </div>
+            )}
           </section>
         )}
 
