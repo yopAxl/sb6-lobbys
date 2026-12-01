@@ -3,10 +3,10 @@ import { ALL_STREAMERS } from '@/data/streamers';
 import { type Streamer, parseEndpointText } from '@/lib/types';
 
 const UPSTREAM_BASE = 'https://bot-soloboom.onrender.com/check';
-const FEED_CACHE_TTL_MS = 120_000; // 2 minutes
+const FEED_CACHE_TTL_MS = 60_000; // 60s per batch
 const CONCURRENCY = 2;
 const BATCH_DELAY_MS = 250;
-const RATE_LIMIT_RETRY_DELAY_MS = 2_000;
+const MAX_LIMIT = 16;
 
 export interface FeedItem {
   streamer: Streamer;
@@ -21,113 +21,138 @@ export interface FeedResponse {
   items: FeedItem[];
   scanned: number;
   total: number;
+  nextOffset: number;
+  hasMore: boolean;
+  rateLimited: boolean;
   fetchedAt: string;
   cached: boolean;
 }
 
-let cachedFeed: { data: FeedResponse; expiresAt: number } | null = null;
-let inFlightFeed: Promise<FeedResponse> | null = null;
+const batchCache = new Map<string, { data: FeedResponse; expiresAt: number }>();
+const inFlightBatches = new Map<string, Promise<FeedResponse>>();
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function checkStreamerSummary(streamer: Streamer): Promise<FeedItem | null> {
+async function checkStreamerSummary(
+  streamer: Streamer
+): Promise<{ item: FeedItem | null; rateLimited: boolean }> {
   const url = `${UPSTREAM_BASE}?player=${encodeURIComponent(streamer.riotId)}`;
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: AbortSignal.timeout(15_000),
+      cache: 'no-store',
+    });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetch(url, {
-        method: 'GET',
-        signal: AbortSignal.timeout(20_000),
-        cache: 'no-store',
-      });
+    if (res.status === 429) {
+      return { item: null, rateLimited: true };
+    }
+    if (!res.ok) {
+      return { item: null, rateLimited: false };
+    }
 
-      if (!res.ok) {
-        if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
-          await sleep(RATE_LIMIT_RETRY_DELAY_MS);
-          continue;
-        }
-        return null;
-      }
+    const rawText = await res.text();
+    if (rawText.includes('Error 429') || rawText.startsWith('⚠️')) {
+      return { item: null, rateLimited: true };
+    }
 
-      const rawText = await res.text();
-      if (attempt === 0 && (rawText.includes('Error 429') || rawText.startsWith('⚠️'))) {
-        await sleep(RATE_LIMIT_RETRY_DELAY_MS);
-        continue;
-      }
+    const parsed = parseEndpointText(rawText);
+    if (parsed.status !== 'in_game') {
+      return { item: null, rateLimited: false };
+    }
 
-      const parsed = parseEndpointText(rawText);
-      if (parsed.status !== 'in_game') return null;
-
-      const alliesCount = parsed.lobby.filter((p) => p.team === 'ally').length;
-      const enemiesCount = parsed.lobby.filter((p) => p.team === 'enemy').length;
-
-      return {
+    return {
+      item: {
         streamer,
         champion: parsed.champion,
         rank: parsed.rank,
         lobbyCount: parsed.lobby.length,
-        alliesCount,
-        enemiesCount,
-      };
-    } catch {
-      if (attempt === 0) {
-        await sleep(500);
-        continue;
-      }
-      return null;
-    }
+        alliesCount: parsed.lobby.filter((p) => p.team === 'ally').length,
+        enemiesCount: parsed.lobby.filter((p) => p.team === 'enemy').length,
+      },
+      rateLimited: false,
+    };
+  } catch {
+    return { item: null, rateLimited: false };
   }
-
-  return null;
 }
 
 export async function GET(req: NextRequest) {
+  const offsetParam = Number(req.nextUrl.searchParams.get('offset') ?? '0');
+  const limitParam = Number(req.nextUrl.searchParams.get('limit') ?? '12');
   const forceRefresh = req.nextUrl.searchParams.get('refresh') === '1';
+
+  const offset = Number.isFinite(offsetParam) && offsetParam >= 0 ? Math.floor(offsetParam) : 0;
+  const limit =
+    Number.isFinite(limitParam) && limitParam > 0
+      ? Math.min(Math.floor(limitParam), MAX_LIMIT)
+      : 12;
+
+  const cacheKey = `${offset}:${limit}`;
   const now = Date.now();
 
-  if (!forceRefresh && cachedFeed && cachedFeed.expiresAt > now) {
-    return NextResponse.json({ ...cachedFeed.data, cached: true });
+  if (!forceRefresh) {
+    const cached = batchCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return NextResponse.json({ ...cached.data, cached: true });
+    }
   }
 
-  if (!inFlightFeed) {
-    inFlightFeed = (async (): Promise<FeedResponse> => {
+  let pending = inFlightBatches.get(cacheKey);
+  if (!pending) {
+    pending = (async (): Promise<FeedResponse> => {
       try {
+        const slice = ALL_STREAMERS.slice(offset, offset + limit);
         const items: FeedItem[] = [];
+        let rateLimited = false;
+        let scanned = 0;
 
-        for (let i = 0; i < ALL_STREAMERS.length; i += CONCURRENCY) {
-          const batch = ALL_STREAMERS.slice(i, i + CONCURRENCY);
+        for (let i = 0; i < slice.length; i += CONCURRENCY) {
+          const batch = slice.slice(i, i + CONCURRENCY);
           const results = await Promise.all(batch.map(checkStreamerSummary));
-          for (const item of results) {
-            if (item) items.push(item);
+          scanned += batch.length;
+
+          for (const r of results) {
+            if (r.rateLimited) rateLimited = true;
+            if (r.item) items.push(r.item);
           }
-          if (i + CONCURRENCY < ALL_STREAMERS.length) {
+
+          if (rateLimited) break;
+          if (i + CONCURRENCY < slice.length) {
             await sleep(BATCH_DELAY_MS);
           }
         }
 
-        // Prioritize streamers sharing lobby with other SB6 participants
         items.sort((a, b) => b.lobbyCount - a.lobbyCount);
 
+        const nextOffset = offset + scanned;
         const response: FeedResponse = {
           items,
-          scanned: ALL_STREAMERS.length,
+          scanned,
           total: ALL_STREAMERS.length,
+          nextOffset,
+          hasMore: nextOffset < ALL_STREAMERS.length,
+          rateLimited,
           fetchedAt: new Date().toISOString(),
           cached: false,
         };
 
-        cachedFeed = {
-          data: response,
-          expiresAt: Date.now() + FEED_CACHE_TTL_MS,
-        };
+        if (!rateLimited) {
+          batchCache.set(cacheKey, {
+            data: response,
+            expiresAt: Date.now() + FEED_CACHE_TTL_MS,
+          });
+        }
 
         return response;
       } finally {
-        inFlightFeed = null;
+        inFlightBatches.delete(cacheKey);
       }
     })();
+
+    inFlightBatches.set(cacheKey, pending);
   }
 
-  const result = await inFlightFeed;
+  const result = await pending;
   return NextResponse.json(result);
 }
