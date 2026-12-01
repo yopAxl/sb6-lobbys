@@ -11,11 +11,9 @@ import {
   ShieldCheck,
   Swords,
   Tv,
-  Users,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { FeedItem, FeedResponse } from '@/app/api/feed/route';
 import { MatchupCard } from '@/components/MatchupCard';
 import { StreamerSearch } from '@/components/StreamerSearch';
 import { WatchModal } from '@/components/WatchModal';
@@ -42,11 +40,6 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
   const [secondsAgo, setSecondsAgo] = useState<number>(0);
   const [watchTarget, setWatchTarget] = useState<LobbyParticipant | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
-
-  // Live feed state (shown on home screen when no streamer is selected)
-  const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
-  const [feedLoading, setFeedLoading] = useState(false);
-  const [feedScanned, setFeedScanned] = useState(0);
 
   // Load recent searches from localStorage
   useEffect(() => {
@@ -124,29 +117,6 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
       setSlowColdStart(false);
     }
   }, []);
-
-  const fetchFeed = useCallback(async (forceRefresh = false) => {
-    setFeedLoading(true);
-    try {
-      const url = forceRefresh ? '/api/feed?refresh=1' : '/api/feed';
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) return;
-      const json = (await res.json()) as FeedResponse;
-      setFeedItems(json.items);
-      setFeedScanned(json.scanned);
-    } catch {
-      // Ignore feed errors silently
-    } finally {
-      setFeedLoading(false);
-    }
-  }, []);
-
-  // Load initial feed when on home screen
-  useEffect(() => {
-    if (!selectedLogin && feedItems.length === 0 && !feedLoading) {
-      fetchFeed(false);
-    }
-  }, [selectedLogin, feedItems.length, feedLoading, fetchFeed]);
 
   // Fetch when selectedLogin changes
   useEffect(() => {
@@ -265,132 +235,41 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
           </div>
         )}
 
-        {/* Home Live Feed (when no streamer is selected) */}
+        {/* Home Screen (when no streamer is selected) */}
         {!selectedLogin && !loading && (
-          <section className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-lg font-bold text-[var(--text-primary)] sm:text-xl">
-                  Partidas activas ahora
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)] sm:text-sm">
-                  {feedScanned > 0
-                    ? `Revisados ${feedScanned} de ${ALL_STREAMERS.length} participantes · Haz clic en una card para ver el lobby`
-                    : 'Buscando participantes en partida…'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => fetchFeed(true)}
-                disabled={feedLoading}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)] disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${feedLoading ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                Actualizar
-              </button>
-            </div>
+          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-6 sm:p-8">
+            <div className="max-w-2xl">
+              <h2 className="font-display text-lg font-bold text-[var(--text-primary)] sm:text-xl">
+                ¿Quién comparte sala en SoloBoom ahora mismo?
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+                Busca cualquier participante por su{' '}
+                <span className="font-mono text-[var(--text-primary)]">Riot ID</span>, nombre o
+                canal de Twitch para ver si está en partida, quiénes son sus aliados o enemigos del
+                torneo y abrir ambos streams lado a lado.
+              </p>
 
-            {feedLoading ? (
-              <div className="space-y-4">
-                <div className="flex flex-col gap-2 rounded-xl border border-[var(--accent-gold)]/30 bg-[var(--bg-surface)] p-5">
-                  <div className="flex items-center gap-3">
-                    <RefreshCw
-                      className="h-5 w-5 animate-spin text-[var(--accent-gold)]"
-                      aria-hidden="true"
-                    />
-                    <p className="font-display text-base font-bold text-[var(--text-primary)]">
-                      Cargando, esto puede tardar un poco…
-                    </p>
-                  </div>
-                  <p className="animate-pulse pl-8 font-mono text-xs text-[var(--accent-gold)]">
-                    Evitando denegación de tráfico…
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {[0, 1, 2, 3].map((i) => (
-                    <div
-                      key={i}
-                      className="h-28 animate-pulse rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70"
-                    />
+              <div className="mt-5">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Acceso rápido
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {quickStreamers.map((s) => (
+                    <button
+                      key={s.login}
+                      type="button"
+                      onClick={() => handleSelectStreamer(s)}
+                      className="inline-flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-gold)] hover:text-[var(--accent-gold)]"
+                    >
+                      <span>{s.displayName}</span>
+                      <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                        {s.riotId}
+                      </span>
+                    </button>
                   ))}
                 </div>
               </div>
-            ) : feedItems.length === 0 ? (
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-6">
-                <p className="text-sm text-[var(--text-secondary)]">
-                  No se detectaron partidas activas en este bloque. Puedes cargar el siguiente bloque o buscar un streamer arriba.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {feedItems.map((item) => {
-                  const hasMates = item.lobbyCount > 0;
-                  return (
-                    <button
-                      key={item.streamer.login}
-                      type="button"
-                      onClick={() => handleSelectStreamer(item.streamer)}
-                      className={`flex flex-col justify-between gap-3 rounded-lg border p-4 text-left transition-colors ${
-                        hasMates
-                          ? 'border-[var(--accent-gold)]/50 bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-elevated)]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-display text-base font-bold text-[var(--text-primary)]">
-                            {item.streamer.displayName}{' '}
-                            <span className="font-sans text-sm font-normal text-[var(--text-secondary)]">
-                              {hasMates
-                                ? `está en partida con ${item.lobbyCount} ${
-                                    item.lobbyCount === 1 ? 'streamer' : 'streamers'
-                                  }`
-                                : 'está en partida (sin otros SB6)'}
-                            </span>
-                          </p>
-                          <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-                            {item.streamer.riotId}
-                            {item.champion ? ` · ${item.champion}` : ''}
-                            {item.rank ? ` · ${item.rank}` : ''}
-                          </p>
-                        </div>
-                        <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                            hasMates
-                              ? 'border-[var(--accent-gold)]/50 bg-[var(--accent-gold)]/15 text-[var(--accent-gold)]'
-                              : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          <Users className="h-3 w-3" aria-hidden="true" />
-                          {item.lobbyCount}
-                        </span>
-                      </div>
-
-                      {hasMates && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          {item.enemiesCount > 0 && (
-                            <span className="inline-flex items-center gap-1 rounded border border-[var(--enemy-border)] bg-[var(--enemy-bg)] px-2 py-0.5 font-medium text-[var(--enemy-fg)]">
-                              <Swords className="h-3 w-3" aria-hidden="true" />
-                              {item.enemiesCount}{' '}
-                              {item.enemiesCount === 1 ? 'enemigo' : 'enemigos'}
-                            </span>
-                          )}
-                          {item.alliesCount > 0 && (
-                            <span className="inline-flex items-center gap-1 rounded border border-[var(--ally-border)] bg-[var(--ally-bg)] px-2 py-0.5 font-medium text-[var(--ally-fg)]">
-                              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                              {item.alliesCount} {item.alliesCount === 1 ? 'aliado' : 'aliados'}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            </div>
           </section>
         )}
 
