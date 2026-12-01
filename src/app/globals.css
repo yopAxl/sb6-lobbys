@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+:root {
+  --bg-base: #090b10;
+  --bg-surface: #111520;
+  --bg-elevated: #181e2e;
+  --border-subtle: #252d42;
+  --border-strong: #364261;
+
+  --text-primary: #f3f5fa;
+  --text-secondary: #a4b0c8;
+  --text-muted: #7e8ca9;
+
+  --accent-gold: #e8b954;
+  --accent-gold-hover: #f2cb72;
+  --accent-gold-fg: #090b10;
+
+  --ally-fg: #2dd4bf;
+  --ally-bg: rgba(45, 212, 191, 0.1);
+  --ally-border: rgba(45, 212, 191, 0.35);
+
+  --enemy-fg: #fb7185;
+  --enemy-bg: rgba(251, 113, 133, 0.1);
+  --enemy-border: rgba(251, 113, 133, 0.35);
+
+  --twitch-bg: #9146ff;
+  --twitch-hover: #7c3aed;
+}
+
+@theme inline {
+  --font-sans: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-chakra-petch), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+html {
+  color-scheme: dark;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+}
+
+body {
+  min-height: 100dvh;
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(232, 185, 84, 0.08), transparent 70%),
+    linear-gradient(to bottom, rgba(17, 21, 32, 0.4), transparent 320px);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
