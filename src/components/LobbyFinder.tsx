@@ -195,14 +195,18 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
       feedScanned === 0 ||
       !feedHasMore ||
       feedLoading ||
-      feedLoadingMore ||
-      feedRateLimited
+      feedLoadingMore
     ) {
       return;
     }
 
-    // Extra cooldown every 48 players (~4 batches) to stay under Riot's ~60-70 req window
-    const delayMs = feedScanned % 48 === 0 ? 10_000 : 4_000;
+    // If 429 happened, wait 65s for Riot's 2-minute window to reset;
+    // every 48 players wait 20s; otherwise wait 5s between batches.
+    const delayMs = feedRateLimited
+      ? 65_000
+      : feedScanned % 48 === 0
+        ? 20_000
+        : 5_000;
 
     const timer = window.setTimeout(() => {
       fetchFeedBatch(feedNextOffset, true, false);
@@ -480,13 +484,13 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
                   </p>
                 ) : (
                   <div className="flex flex-col items-center gap-1.5">
-                    {!feedRateLimited && (
-                      <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                        {feedScanned % 48 === 0
-                          ? 'Pausa de enfriamiento (10s) para no superar el límite de Riot…'
-                          : 'Siguiente bloque en 4s…'}
-                      </p>
-                    )}
+                    <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                      {feedRateLimited
+                        ? 'Enfriamiento de 65s para que se reinicie la ventana de Riot…'
+                        : feedScanned % 48 === 0
+                          ? 'Pausa de enfriamiento (20s) para no superar el límite de Riot…'
+                          : 'Siguiente bloque en 5s…'}
+                    </p>
                     <button
                       type="button"
                       onClick={() => fetchFeedBatch(feedNextOffset, true, false)}
