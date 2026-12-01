@@ -46,9 +46,6 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
   // Live feed state (shown on home screen when no streamer is selected)
   const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
-  const [feedLoadingMore, setFeedLoadingMore] = useState(false);
-  const [feedNextOffset, setFeedNextOffset] = useState(0);
-  const [feedHasMore, setFeedHasMore] = useState(true);
   const [feedScanned, setFeedScanned] = useState(0);
 
   // Load recent searches from localStorage
@@ -128,41 +125,28 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
     }
   }, []);
 
-  const fetchFeed = useCallback(async (offset = 0, append = false) => {
-    if (append) {
-      setFeedLoadingMore(true);
-    } else {
-      setFeedLoading(true);
-    }
+  const fetchFeed = useCallback(async (forceRefresh = false) => {
+    setFeedLoading(true);
     try {
-      const res = await fetch(`/api/feed?offset=${offset}&limit=20`, { cache: 'no-store' });
+      const url = forceRefresh ? '/api/feed?refresh=1' : '/api/feed';
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) return;
       const json = (await res.json()) as FeedResponse;
-      setFeedItems((prev) => {
-        const merged = append ? [...prev, ...json.items] : json.items;
-        const unique = new Map<string, FeedItem>();
-        for (const item of merged) {
-          unique.set(item.streamer.login, item);
-        }
-        return Array.from(unique.values()).sort((a, b) => b.lobbyCount - a.lobbyCount);
-      });
-      setFeedNextOffset(json.nextOffset);
-      setFeedHasMore(json.hasMore);
-      setFeedScanned((prev) => (append ? prev + json.scanned : json.scanned));
+      setFeedItems(json.items);
+      setFeedScanned(json.scanned);
     } catch {
       // Ignore feed errors silently
     } finally {
       setFeedLoading(false);
-      setFeedLoadingMore(false);
     }
   }, []);
 
   // Load initial feed when on home screen
   useEffect(() => {
-    if (!selectedLogin && feedItems.length === 0) {
-      fetchFeed(0, false);
+    if (!selectedLogin && feedItems.length === 0 && !feedLoading) {
+      fetchFeed(false);
     }
-  }, [selectedLogin, feedItems.length, fetchFeed]);
+  }, [selectedLogin, feedItems.length, feedLoading, fetchFeed]);
 
   // Fetch when selectedLogin changes
   useEffect(() => {
@@ -297,7 +281,7 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
               </div>
               <button
                 type="button"
-                onClick={() => fetchFeed(0, false)}
+                onClick={() => fetchFeed(true)}
                 disabled={feedLoading}
                 className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
@@ -310,13 +294,29 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
             </div>
 
             {feedLoading ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {[0, 1, 2, 3].map((i) => (
-                  <div
-                    key={i}
-                    className="h-28 animate-pulse rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70"
-                  />
-                ))}
+              <div className="space-y-4">
+                <div className="flex flex-col gap-2 rounded-xl border border-[var(--accent-gold)]/30 bg-[var(--bg-surface)] p-5">
+                  <div className="flex items-center gap-3">
+                    <RefreshCw
+                      className="h-5 w-5 animate-spin text-[var(--accent-gold)]"
+                      aria-hidden="true"
+                    />
+                    <p className="font-display text-base font-bold text-[var(--text-primary)]">
+                      Cargando, esto puede tardar un poco…
+                    </p>
+                  </div>
+                  <p className="animate-pulse pl-8 font-mono text-xs text-[var(--accent-gold)]">
+                    Evitando denegación de tráfico…
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div
+                      key={i}
+                      className="h-28 animate-pulse rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70"
+                    />
+                  ))}
+                </div>
               </div>
             ) : feedItems.length === 0 ? (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-6">
@@ -389,22 +389,6 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
                     </button>
                   );
                 })}
-              </div>
-            )}
-
-            {feedHasMore && (
-              <div className="flex justify-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => fetchFeed(feedNextOffset, true)}
-                  disabled={feedLoadingMore}
-                  className="inline-flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-gold)] disabled:opacity-50"
-                >
-                  {feedLoadingMore && (
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  )}
-                  {feedLoadingMore ? 'Buscando más partidas…' : 'Cargar más participantes'}
-                </button>
               </div>
             )}
           </section>

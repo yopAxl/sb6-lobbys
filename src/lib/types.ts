@@ -104,6 +104,14 @@ export function parseEndpointText(rawText: string): EndpointParseResult {
     };
   }
 
+  if (text.startsWith('⚠️')) {
+    return {
+      status: 'error',
+      lobby: [],
+      message: text.replace(/^⚠️\s*/, ''),
+    };
+  }
+
   if (text.startsWith('Uso:')) {
     return {
       status: 'error',
