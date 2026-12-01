@@ -5,7 +5,7 @@ import { type Streamer, parseEndpointText } from '@/lib/types';
 const UPSTREAM_BASE = 'https://bot-soloboom.onrender.com/check';
 const FEED_CACHE_TTL_MS = 60_000; // 60s per batch
 const CONCURRENCY = 2;
-const BATCH_DELAY_MS = 250;
+const BATCH_DELAY_MS = 450;
 const MAX_LIMIT = 16;
 
 export interface FeedItem {
