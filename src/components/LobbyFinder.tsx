@@ -27,6 +27,13 @@ const RECENT_STORAGE_KEY = 'sb6_recent_streamers';
 const MAX_RECENT = 6;
 const QUICK_EXAMPLES = ['sazzlg', 'rbunu', 'empanadiita', 'fallen_iv4'];
 
+function formatMatesList(mates: string[]): string {
+  if (mates.length === 0) return '';
+  if (mates.length === 1) return mates[0];
+  if (mates.length === 2) return `${mates[0]} y ${mates[1]}`;
+  return `${mates.slice(0, -1).join(', ')} y ${mates[mates.length - 1]}`;
+}
+
 interface LobbyFinderProps {
   initialLogin?: string | null;
 }
@@ -428,9 +435,7 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
                             {item.streamer.displayName}{' '}
                             <span className="font-sans text-sm font-normal text-[var(--text-secondary)]">
                               {hasMates
-                                ? `está en partida con ${item.lobbyCount} ${
-                                    item.lobbyCount === 1 ? 'streamer' : 'streamers'
-                                  }`
+                                ? `está con ${formatMatesList(item.mates)}`
                                 : 'está en partida (sin otros SB6)'}
                             </span>
                           </p>

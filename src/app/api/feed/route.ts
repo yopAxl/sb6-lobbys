@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ALL_STREAMERS } from '@/data/streamers';
+import { resolveHandleLocally } from '@/lib/resolve';
 import { type Streamer, parseEndpointText } from '@/lib/types';
 
 const UPSTREAM_BASE = 'https://bot-soloboom.onrender.com/check';
@@ -15,6 +16,7 @@ export interface FeedItem {
   lobbyCount: number;
   alliesCount: number;
   enemiesCount: number;
+  mates: string[];
 }
 
 export interface FeedResponse {
@@ -61,6 +63,11 @@ async function checkStreamerSummary(
       return { item: null, rateLimited: false };
     }
 
+    const mates = parsed.lobby.map((p) => {
+      const resolved = resolveHandleLocally(p.handle);
+      return resolved ? resolved.displayName : `@${p.handle}`;
+    });
+
     return {
       item: {
         streamer,
@@ -69,6 +76,7 @@ async function checkStreamerSummary(
         lobbyCount: parsed.lobby.length,
         alliesCount: parsed.lobby.filter((p) => p.team === 'ally').length,
         enemiesCount: parsed.lobby.filter((p) => p.team === 'enemy').length,
+        mates,
       },
       rateLimited: false,
     };
