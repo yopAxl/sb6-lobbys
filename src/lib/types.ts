@@ -88,6 +88,14 @@ export function parseEndpointText(rawText: string): EndpointParseResult {
     };
   }
 
+  if (text.startsWith('<') || /<html|<!doctype/i.test(text)) {
+    return {
+      status: 'error',
+      lobby: [],
+      message: 'El servidor del torneo no respondió bien.',
+    };
+  }
+
   if (text.startsWith('❌')) {
     return {
       status: 'not_found',
@@ -120,7 +128,7 @@ export function parseEndpointText(rawText: string): EndpointParseResult {
 
   // In game: 🟢 @handle (RiotID | Rank) jugando Champion. <rest>
   const inGameMatch = text.match(
-    /^🟢\s*@([^\s(]+)\s*\(([^|]+?)\s*\|\s*([^)]+?)\)\s*jugando\s+([^.]+)\.(.*)$/i
+    /^🟢\s*@([^\s(]+)\s*\(([^|]+?)\s*\|\s*([^)]+?)\)\s*jugando\s+(.+?)\.\s*(?=\||Sin otros|$)(.*)$/i
   );
   if (inGameMatch) {
     const botHandle = inGameMatch[1].trim();
