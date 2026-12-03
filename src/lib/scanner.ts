@@ -290,7 +290,11 @@ export async function runTick(): Promise<void> {
           } else if (o.kind === 'idle') {
             applyIdle(state, s.login, t);
           } else {
-            state.checkedAt[s.login] = t; // fallo transitorio: no reintentar de inmediato
+            // Fallo transitorio: espera al menos MIN_RECHECK_MS antes de reintentar, sin contarlo como verificado
+            state.checkedAt[s.login] = Math.max(
+              state.checkedAt[s.login] ?? 0,
+              t - VERIFY_WINDOW_MS + MIN_RECHECK_MS
+            );
           }
         }
 
