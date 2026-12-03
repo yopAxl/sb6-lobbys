@@ -9,5 +9,5 @@ export const HANDLE_ALIASES: Record<string, string> = {
   kvothe_rt: 'kvothert',
   tadashi_hanzo: 'hanzo_xo',
   'srlalo.': 'laloplay_',
-
+  '.eskai': 'iskyxlol',
 };
