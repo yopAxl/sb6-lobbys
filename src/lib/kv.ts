@@ -28,9 +28,12 @@ function upstashFromEnv(): KV | null {
       return res === 'OK';
     },
     async incrWindow(key, windowSeconds) {
-      const n = await redis.incr(key);
-      if (n === 1) await redis.expire(key, windowSeconds);
-      return n;
+      const n = await redis.eval<number[], number>(
+        "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return n",
+        [key],
+        [windowSeconds]
+      );
+      return Number(n);
     },
   };
 }

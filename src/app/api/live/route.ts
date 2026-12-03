@@ -4,6 +4,11 @@ import { TICK_GAP_S, readLive, runTick } from '@/lib/scanner';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60; // el tick dura ≤ ~35 s; Hobby permite hasta 300 s
+export const preferredRegion = 'iad1';
+
+const LIVE_CACHE_TTL_MS = 4_000;
+let liveCache: { data: { response: LiveResponse; lastTickAt: number }; expiresAt: number } | null =
+  null;
 
 export async function GET() {
   // Freno de emergencia: apaga todo el escaneo sin borrar código.
@@ -21,7 +26,15 @@ export async function GET() {
   }
 
   try {
-    const { response, lastTickAt } = await readLive();
+    const now = Date.now();
+    const result =
+      liveCache && liveCache.expiresAt > now
+        ? liveCache.data
+        : await readLive().then((data) => {
+            liveCache = { data, expiresAt: Date.now() + LIVE_CACHE_TTL_MS };
+            return data;
+          });
+    const { response, lastTickAt } = result;
 
     // Si toca un nuevo tick, se intenta DESPUÉS de responder (el visitante no espera al bot).
     // runTick() se protege solo con el candado global: llamarlo de más es inofensivo.
@@ -31,8 +44,7 @@ export async function GET() {
 
     return NextResponse.json(response, {
       headers: {
-        // El CDN de Vercel absorbe la mayoría de los polls: menos invocaciones y menos comandos de Redis.
-        'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=30',
+        'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=10',
       },
     });
   } catch {
