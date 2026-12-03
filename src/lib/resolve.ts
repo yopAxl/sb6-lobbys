@@ -24,6 +24,14 @@ interface HandleCacheEntry {
 
 const handleCache = new Map<string, HandleCacheEntry>();
 
+// handle normalizado -> streamer, aprendido al consultar a alguien (botHandle)
+const learnedHandles = new Map<string, Streamer>();
+
+export function learnHandle(handle: string, streamer: Streamer): void {
+  const key = normalizeHandleForMatch(handle);
+  if (key) learnedHandles.set(key, streamer);
+}
+
 /**
  * Normalizes a bot handle for local matching:
  * lowercase, strip leading `@` and `.`, remove accents, remove `_` and spaces.

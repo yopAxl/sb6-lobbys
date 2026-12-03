@@ -4,7 +4,9 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  ChevronDown,
   ExternalLink,
+  Info,
   Radio,
   RefreshCw,
   Share2,
@@ -15,17 +17,25 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FeedItem, FeedResponse } from '@/app/api/feed/route';
+import type { LiveResponse } from '@/lib/live-types';
 import { MatchupCard } from '@/components/MatchupCard';
+import { StreamerAvatar } from '@/components/StreamerAvatar';
 import { StreamerSearch } from '@/components/StreamerSearch';
 import { WatchModal } from '@/components/WatchModal';
 import { ALL_STREAMERS, getStreamerByLogin } from '@/data/streamers';
-import { getTwitchLogin } from '@/data/twitch-overrides';
+import {
+  getChannelName,
+  getChannelUrl,
+  getPlatformLabel,
+  getStreamPlatform,
+} from '@/lib/platform';
 import type { LobbyParticipant, NormalizedLobbyResponse, Streamer } from '@/lib/types';
 
 const RECENT_STORAGE_KEY = 'sb6_recent_streamers';
 const MAX_RECENT = 6;
 const QUICK_EXAMPLES = ['sazzlg', 'rbunu', 'empanadiita', 'fallen_iv4'];
+
+const LIVE_POLL_MS = 20_000;
 
 function formatMatesList(mates: string[]): string {
   if (mates.length === 0) return '';
@@ -49,16 +59,12 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
   const [secondsAgo, setSecondsAgo] = useState<number>(0);
   const [watchTarget, setWatchTarget] = useState<LobbyParticipant | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [noticeOpen, setNoticeOpen] = useState(false);
 
-  // Batched live feed state (12 streamers per batch, abortable on search)
-  const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
-  const [feedLoading, setFeedLoading] = useState(false);
-  const [feedLoadingMore, setFeedLoadingMore] = useState(false);
-  const [feedNextOffset, setFeedNextOffset] = useState(0);
-  const [feedHasMore, setFeedHasMore] = useState(true);
-  const [feedScanned, setFeedScanned] = useState(0);
-  const [feedRateLimited, setFeedRateLimited] = useState(false);
-  const feedAbortRef = useRef<AbortController | null>(null);
+  // Live shared scanner state
+  const [live, setLive] = useState<LiveResponse | null>(null);
+  const [liveLoading, setLiveLoading] = useState(true);
+  const [liveNonce, setLiveNonce] = useState(0);
 
   // Load recent searches from localStorage
   useEffect(() => {
@@ -96,7 +102,7 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
     }
   }, []);
 
-  const fetchLobby = useCallback(async (login: string) => {
+  const fetchLobby = useCallback(async (login: string, fresh = false) => {
     setLoading(true);
     setSlowColdStart(false);
     setErrorMsg(null);
@@ -107,9 +113,10 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
     }, 5000);
 
     try {
-      const res = await fetch(`/api/lobby?player=${encodeURIComponent(login)}`, {
-        cache: 'no-store',
-      });
+      const res = await fetch(
+        `/api/lobby?player=${encodeURIComponent(login)}${fresh ? '&fresh=1' : ''}`,
+        { cache: 'no-store' }
+      );
       const json = await res.json();
 
       if (!res.ok && !json.status) {
@@ -137,109 +144,59 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
     }
   }, []);
 
-  const fetchFeedBatch = useCallback(
-    async (offset = 0, append = false, forceRefresh = false) => {
-      feedAbortRef.current?.abort();
-      const controller = new AbortController();
-      feedAbortRef.current = controller;
+  useEffect(() => {
+    if (selectedLogin) return; // sin polling mientras se ve un lobby
 
-      if (append) {
-        setFeedLoadingMore(true);
-      } else {
-        setFeedLoading(true);
+    let cancelled = false;
+    let timer: number | undefined;
+    const controller = new AbortController();
+
+    const schedule = () => {
+      timer = window.setTimeout(load, LIVE_POLL_MS);
+    };
+
+    async function load() {
+      if (document.hidden) {
+        schedule(); // pestaña oculta: no se consulta
+        return;
       }
-      setFeedRateLimited(false);
-
       try {
-        const params = new URLSearchParams({
-          offset: String(offset),
-          limit: '12',
-        });
-        if (forceRefresh) params.set('refresh', '1');
-        if (append && feedItems.length > 0) {
-          const tracked = new Set<string>();
-          for (const item of feedItems) {
-            tracked.add(item.streamer.login);
-            for (const m of item.matesLogins ?? []) tracked.add(m);
-          }
-          if (tracked.size > 0) {
-            params.set('skip', Array.from(tracked).join(','));
-          }
+        // OJO: sin `cache: 'no-store'`, para que el CDN de Vercel pueda servir la respuesta cacheada.
+        const res = await fetch('/api/live', { signal: controller.signal });
+        if (res.ok) {
+          const json = (await res.json()) as LiveResponse;
+          if (!cancelled) setLive(json);
         }
-
-        const res = await fetch(`/api/feed?${params.toString()}`, {
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        if (!res.ok) return;
-        const json = (await res.json()) as FeedResponse;
-
-        setFeedItems((prev) => {
-          const merged = append ? [...prev, ...json.items] : json.items;
-          const unique = new Map<string, FeedItem>();
-          for (const item of merged) {
-            unique.set(item.streamer.login, item);
-          }
-          return Array.from(unique.values()).sort((a, b) => b.lobbyCount - a.lobbyCount);
-        });
-        setFeedNextOffset(json.nextOffset);
-        setFeedHasMore(json.hasMore);
-        setFeedScanned((prev) => (append ? prev + json.scanned : json.scanned));
-        setFeedRateLimited(json.rateLimited);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return;
-        }
+      } catch {
+        // se ignora y se reintenta en el siguiente ciclo
       } finally {
-        setFeedLoading(false);
-        setFeedLoadingMore(false);
+        if (!cancelled) {
+          setLiveLoading(false);
+          schedule();
+        }
       }
-    },
-    []
-  );
-
-  // Load first batch when on home screen
-  useEffect(() => {
-    if (!selectedLogin && feedScanned === 0 && !feedLoading) {
-      fetchFeedBatch(0, false, false);
-    }
-  }, [selectedLogin, feedScanned, feedLoading, fetchFeedBatch]);
-
-  // Progressively auto-chain next 12-player batch with rate-limit pacing
-  useEffect(() => {
-    if (
-      selectedLogin ||
-      feedScanned === 0 ||
-      !feedHasMore ||
-      feedLoading ||
-      feedLoadingMore
-    ) {
-      return;
     }
 
-    // If 429 happened, wait 65s for Riot's 2-minute window to reset;
-    // every 48 players wait 20s; otherwise wait 5s between batches.
-    const delayMs = feedRateLimited
-      ? 65_000
-      : feedScanned % 48 === 0
-        ? 20_000
-        : 5_000;
+    const onVisible = () => {
+      if (!document.hidden) {
+        window.clearTimeout(timer);
+        load();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    load();
 
-    const timer = window.setTimeout(() => {
-      fetchFeedBatch(feedNextOffset, true, false);
-    }, delayMs);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [selectedLogin, liveNonce]);
 
-    return () => window.clearTimeout(timer);
-  }, [
-    selectedLogin,
-    feedScanned,
-    feedHasMore,
-    feedLoading,
-    feedLoadingMore,
-    feedRateLimited,
-    feedNextOffset,
-    fetchFeedBatch,
-  ]);
+  const liveItems = live?.items ?? [];
+  const liveAgeSec =
+    live?.updatedAt != null ? Math.max(0, Math.round((live.serverNow - live.updatedAt) / 1000)) : null;
 
   // Fetch when selectedLogin changes
   useEffect(() => {
@@ -265,7 +222,6 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
   }, [data?.fetchedAt]);
 
   function handleSelectStreamer(streamer: Streamer) {
-    feedAbortRef.current?.abort();
     setSelectedLogin(streamer.login);
     router.replace(`/?player=${encodeURIComponent(streamer.login)}`, { scroll: false });
   }
@@ -334,6 +290,41 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
         </span>
       </header>
 
+      {/* Collapsible Important Notice */}
+      <div className="mb-5 rounded-xl border border-[var(--accent-gold)]/30 bg-[var(--bg-surface)]/90">
+        <button
+          type="button"
+          onClick={() => setNoticeOpen((v) => !v)}
+          aria-expanded={noticeOpen}
+          className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated)]/60 sm:text-sm"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Info className="h-4 w-4 shrink-0 text-[var(--accent-gold)]" aria-hidden="true" />
+            <span>Aviso importante · Se hace lo que se puede con lo que se tiene</span>
+          </span>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform duration-200 ${
+              noticeOpen ? 'rotate-180' : ''
+            }`}
+            aria-hidden="true"
+          />
+        </button>
+        {noticeOpen && (
+          <div className="border-t border-[var(--border-subtle)] px-4 py-3 text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
+            <p className="font-semibold text-[var(--text-primary)]">
+              Se hace lo que se puede con lo que se tiene.
+            </p>
+            <p className="mt-1.5">
+              Esta página fue hecha para la comunidad utilizando únicamente los datos públicos que el
+              evento ha brindado. Pedimos una disculpa de antemano si en algún momento se satura el
+              límite de peticiones hacia Riot: el escáner consulta el estado de los participantes en
+              tiempo real y, cuando hay mucho tráfico, puede pausarse unos segundos para no
+              sobrecargar el servidor del torneo.
+            </p>
+          </div>
+        )}
+      </div>
+
       {/* Search */}
       <section aria-label="Buscador de streamers" className="mb-6">
         <StreamerSearch
@@ -368,32 +359,39 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
                   Partidas activas ahora
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] sm:text-sm">
-                  {feedScanned > 0
-                    ? `Revisados ${feedScanned} de ${ALL_STREAMERS.length} participantes · Haz clic en una card para ver el lobby`
-                    : 'Revisando primer bloque de participantes…'}
+                  {live
+                    ? `Verificados ${live.verifiedRecently} de ${live.total} participantes${
+                        liveAgeSec !== null ? ` · actualizado hace ${liveAgeSec}s` : ''
+                      } · Haz clic en una card para ver el lobby`
+                    : 'Conectando con el escáner…'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => fetchFeedBatch(0, false, true)}
-                disabled={feedLoading}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                onClick={() => setLiveNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)]"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${feedLoading ? 'animate-spin' : ''}`}
+                  className={`h-3.5 w-3.5 ${liveLoading ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
                 Actualizar
               </button>
             </div>
 
-            {feedRateLimited && (
+            {live?.rateLimited && (
               <div className="rounded-lg border border-[var(--enemy-border)] bg-[var(--enemy-bg)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
-                El bot alcanzó el límite temporal de peticiones (429). Espera unos segundos antes de cargar el siguiente bloque.
+                El bot alcanzó su límite temporal de peticiones. El escáner se pausa unos segundos y se reanuda solo.
               </div>
             )}
 
-            {feedLoading ? (
+            {live?.disabled && (
+              <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+                El escaneo en vivo está en pausa temporalmente. Puedes buscar un streamer arriba.
+              </div>
+            )}
+
+            {liveLoading && !live ? (
               <div className="space-y-4">
                 <div className="flex flex-col gap-2 rounded-xl border border-[var(--accent-gold)]/30 bg-[var(--bg-surface)] p-5">
                   <div className="flex items-center gap-3">
@@ -418,15 +416,17 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
                   ))}
                 </div>
               </div>
-            ) : feedItems.length === 0 ? (
+            ) : liveItems.length === 0 ? (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-6">
                 <p className="text-sm text-[var(--text-secondary)]">
-                  No se detectaron partidas activas en este bloque. Puedes cargar el siguiente bloque o buscar un streamer arriba.
+                  {live && live.verifiedRecently < live.total
+                    ? `El escáner sigue revisando participantes (${live.verifiedRecently}/${live.total}). Las partidas activas irán apareciendo solas.`
+                    : 'No se detectaron partidas activas ahora mismo.'}
                 </p>
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {feedItems.map((item) => {
+                {liveItems.map((item) => {
                   const hasMates = item.lobbyCount > 0;
                   return (
                     <button
@@ -440,20 +440,23 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-display text-base font-bold text-[var(--text-primary)]">
-                            {item.streamer.displayName}{' '}
-                            <span className="font-sans text-sm font-normal text-[var(--text-secondary)]">
-                              {hasMates
-                                ? `está con ${formatMatesList(item.mates)}`
-                                : 'está en partida (sin otros SB6)'}
-                            </span>
-                          </p>
-                          <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-                            {item.streamer.riotId}
-                            {item.champion ? ` · ${item.champion}` : ''}
-                            {item.rank ? ` · ${item.rank}` : ''}
-                          </p>
+                        <div className="flex min-w-0 items-start gap-3">
+                          <StreamerAvatar streamer={item.streamer} size={40} />
+                          <div className="min-w-0">
+                            <p className="font-display text-base font-bold text-[var(--text-primary)]">
+                              {item.streamer.displayName}{' '}
+                              <span className="font-sans text-sm font-normal text-[var(--text-secondary)]">
+                                {hasMates
+                                  ? `está con ${formatMatesList(item.mates)}`
+                                  : 'está en partida (sin otros SB6)'}
+                              </span>
+                            </p>
+                            <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
+                              {item.streamer.riotId}
+                              {item.champion ? ` · ${item.champion}` : ''}
+                              {item.rank ? ` · ${item.rank}` : ''}
+                            </p>
+                          </div>
                         </div>
                         <span
                           className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold ${
@@ -490,33 +493,6 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
               </div>
             )}
 
-            {feedHasMore && !feedLoading && (
-              <div className="flex flex-col items-center gap-2 pt-1">
-                {feedLoadingMore ? (
-                  <p className="inline-flex items-center gap-2 font-mono text-xs text-[var(--accent-gold)]">
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    Cargando siguiente bloque (evitando denegación de tráfico)…
-                  </p>
-                ) : (
-                  <div className="flex flex-col items-center gap-1.5">
-                    <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                      {feedRateLimited
-                        ? 'Enfriamiento de 65s para que se reinicie la ventana de Riot…'
-                        : feedScanned % 48 === 0
-                          ? 'Pausa de enfriamiento (20s) para no superar el límite de Riot…'
-                          : 'Siguiente bloque en 5s…'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => fetchFeedBatch(feedNextOffset, true, false)}
-                      className="inline-flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
-                    >
-                      {feedRateLimited ? 'Reanudar carga' : 'Cargar ahora (12 más)'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
           </section>
         )}
 
@@ -572,7 +548,7 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
               {selectedLogin && (
                 <button
                   type="button"
-                  onClick={() => fetchLobby(selectedLogin)}
+                  onClick={() => fetchLobby(selectedLogin, true)}
                   className="inline-flex shrink-0 items-center gap-2 rounded-md bg-[var(--accent-gold)] px-4 py-2 text-sm font-semibold text-[var(--accent-gold-fg)] hover:bg-[var(--accent-gold-hover)]"
                 >
                   <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -588,7 +564,9 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
           <section className="space-y-6">
             {/* Queried Player Banner */}
             <div className="flex flex-col gap-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-              <div className="min-w-0 space-y-1">
+              <div className="flex min-w-0 items-center gap-4">
+                <StreamerAvatar streamer={data.player.streamer} size={56} />
+                <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold ${
@@ -620,19 +598,24 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
                   {data.player.streamer.displayName}
                 </h2>
                 <p className="truncate font-mono text-xs text-[var(--text-muted)]">
-                  {data.player.riotId} · @{getTwitchLogin(data.player.streamer)}
+                  {data.player.riotId} · @{getChannelName(data.player.streamer)}
                 </p>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <a
-                  href={`https://www.twitch.tv/${encodeURIComponent(getTwitchLogin(data.player.streamer))}`}
+                  href={getChannelUrl(data.player.streamer)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--twitch-bg)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--twitch-hover)]"
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold ${
+                    getStreamPlatform(data.player.streamer) === 'kick'
+                      ? 'bg-[var(--kick-bg)] text-black hover:bg-[var(--kick-hover)]'
+                      : 'bg-[var(--twitch-bg)] text-white hover:bg-[var(--twitch-hover)]'
+                  }`}
                 >
                   <Tv className="h-3.5 w-3.5" aria-hidden="true" />
-                  Ir a Twitch
+                  Ir a {getPlatformLabel(data.player.streamer)}
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </a>
 
@@ -656,7 +639,7 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
 
                 <button
                   type="button"
-                  onClick={() => selectedLogin && fetchLobby(selectedLogin)}
+                  onClick={() => selectedLogin && fetchLobby(selectedLogin, true)}
                   className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-base)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -744,7 +727,18 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
 
       {/* Footer */}
       <footer className="mt-10 border-t border-[var(--border-subtle)] pt-4 text-center text-xs text-[var(--text-muted)]">
-        SoloBoom 2026 · Lobby Finder — Consulta bajo demanda · Datos en vivo del torneo #SB6
+        <p>SoloBoom 2026 · Lobby Finder — Consulta bajo demanda · Datos en vivo del torneo #SB6</p>
+        <p className="mt-1">
+          Hecho por{' '}
+          <a
+            href="https://www.twitch.tv/awupyun"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-[var(--accent-gold)] underline-offset-2 hover:underline"
+          >
+            twitch.tv/awupyun
+          </a>
+        </p>
       </footer>
 
       {/* Lazy-mounted Watch Mode Modal */}

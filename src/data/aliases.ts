@@ -7,4 +7,5 @@ export const HANDLE_ALIASES: Record<string, string> = {
   nannini: 'davidnannini',
   falleniv: 'fallen_iv4',
   kvothe_rt: 'kvothert',
+  tadashi_hanzo: 'hanzo_xo',
 };

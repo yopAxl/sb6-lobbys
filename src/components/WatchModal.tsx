@@ -11,7 +11,13 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { getTwitchLogin } from '@/data/twitch-overrides';
+import {
+  getChannelName,
+  getChannelUrl,
+  getKickEmbedUrl,
+  getPlatformLabel,
+  getStreamPlatform,
+} from '@/lib/platform';
 import type { LobbyParticipant, QueriedPlayerInfo } from '@/lib/types';
 
 type AudioTarget = 'mute' | 'left' | 'right';
@@ -62,11 +68,15 @@ export function WatchModal({
 
   if (!participant.streamer) return null;
 
-  const leftLogin = getTwitchLogin(queriedPlayer.streamer);
-  const rightLogin = getTwitchLogin(participant.streamer);
+  const leftPlatform = getStreamPlatform(queriedPlayer.streamer);
+  const rightPlatform = getStreamPlatform(participant.streamer);
+  const leftChannel = getChannelName(queriedPlayer.streamer);
+  const rightChannel = getChannelName(participant.streamer);
+  const leftLabel = getPlatformLabel(queriedPlayer.streamer);
+  const rightLabel = getPlatformLabel(participant.streamer);
   const isAlly = participant.team === 'ally';
 
-  function buildEmbedUrl(channel: string, muted: boolean): string {
+  function buildTwitchEmbedUrl(channel: string, muted: boolean): string {
     const parent = hostname || 'localhost';
     const params = new URLSearchParams({
       channel,
@@ -98,11 +108,11 @@ export function WatchModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Ver partida: ${queriedPlayer.streamer.displayName} ${isAlly ? '+' : 'vs'} ${participant.streamer.displayName}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-1 backdrop-blur-sm sm:p-3"
     >
       <div
         ref={containerRef}
-        className="flex h-full max-h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-base)] shadow-2xl"
+        className="flex max-h-[95dvh] w-[min(96vw,1800px)] flex-col overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-base)] shadow-2xl"
       >
         {/* Modal Header */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
@@ -221,12 +231,12 @@ export function WatchModal({
         </div>
 
         {/* Split Stream Grid */}
-        <div className="grid flex-1 grid-cols-1 gap-2 overflow-y-auto p-2 md:grid-cols-2 md:gap-3 md:p-3">
+        <div className="grid grid-cols-1 gap-3 p-2 lg:grid-cols-2 lg:p-3">
           {/* Left Player */}
           <section
             aria-label={`Stream de ${queriedPlayer.streamer.displayName}`}
             className={`flex flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${
-              mobileTab === 'right' ? 'hidden md:flex' : 'flex'
+              mobileTab === 'right' ? 'hidden lg:flex' : 'flex'
             }`}
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
@@ -239,25 +249,43 @@ export function WatchModal({
                 </p>
               </div>
               <a
-                href={`https://www.twitch.tv/${encodeURIComponent(leftLogin)}`}
+                href={getChannelUrl(queriedPlayer.streamer)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--twitch-bg)]/20 px-2 py-1 text-xs font-semibold text-[#c49bff] hover:bg-[var(--twitch-bg)]/35"
+                className={`inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs font-semibold ${
+                  leftPlatform === 'kick'
+                    ? 'bg-[var(--kick-bg)] text-black hover:bg-[var(--kick-hover)]'
+                    : 'bg-[var(--twitch-bg)]/20 text-[#c49bff] hover:bg-[var(--twitch-bg)]/35'
+                }`}
               >
-                Abrir en Twitch
+                Ir a {leftLabel}
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
             </div>
-            <div className="relative aspect-video w-full flex-1 bg-black">
-              {hostname && (
+            <div className="aspect-video w-full bg-black">
+              {leftPlatform === 'kick' ? (
                 <iframe
-                  key={`left-${leftLogin}-${leftMuted}`}
-                  src={buildEmbedUrl(leftLogin, leftMuted)}
-                  title={`Twitch stream de ${queriedPlayer.streamer.displayName}`}
+                  key={`left-kick-${leftChannel}-${leftMuted}`}
+                  src={getKickEmbedUrl(queriedPlayer.streamer, {
+                    muted: leftMuted,
+                    autoplay: true,
+                  })}
+                  title={`Stream de ${queriedPlayer.streamer.displayName} en Kick`}
                   allowFullScreen
                   allow="autoplay; fullscreen"
-                  className="h-full w-full border-0"
+                  className="aspect-video w-full border-0"
                 />
+              ) : (
+                hostname && (
+                  <iframe
+                    key={`left-twitch-${leftChannel}-${leftMuted}`}
+                    src={buildTwitchEmbedUrl(leftChannel, leftMuted)}
+                    title={`Twitch stream de ${queriedPlayer.streamer.displayName}`}
+                    allowFullScreen
+                    allow="autoplay; fullscreen"
+                    className="aspect-video w-full border-0"
+                  />
+                )
               )}
             </div>
           </section>
@@ -266,7 +294,7 @@ export function WatchModal({
           <section
             aria-label={`Stream de ${participant.streamer.displayName}`}
             className={`flex flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${
-              mobileTab === 'left' ? 'hidden md:flex' : 'flex'
+              mobileTab === 'left' ? 'hidden lg:flex' : 'flex'
             }`}
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
@@ -279,25 +307,43 @@ export function WatchModal({
                 </p>
               </div>
               <a
-                href={`https://www.twitch.tv/${encodeURIComponent(rightLogin)}`}
+                href={getChannelUrl(participant.streamer)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--twitch-bg)]/20 px-2 py-1 text-xs font-semibold text-[#c49bff] hover:bg-[var(--twitch-bg)]/35"
+                className={`inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs font-semibold ${
+                  rightPlatform === 'kick'
+                    ? 'bg-[var(--kick-bg)] text-black hover:bg-[var(--kick-hover)]'
+                    : 'bg-[var(--twitch-bg)]/20 text-[#c49bff] hover:bg-[var(--twitch-bg)]/35'
+                }`}
               >
-                Abrir en Twitch
+                Ir a {rightLabel}
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
             </div>
-            <div className="relative aspect-video w-full flex-1 bg-black">
-              {hostname && (
+            <div className="aspect-video w-full bg-black">
+              {rightPlatform === 'kick' ? (
                 <iframe
-                  key={`right-${rightLogin}-${rightMuted}`}
-                  src={buildEmbedUrl(rightLogin, rightMuted)}
-                  title={`Twitch stream de ${participant.streamer.displayName}`}
+                  key={`right-kick-${rightChannel}-${rightMuted}`}
+                  src={getKickEmbedUrl(participant.streamer, {
+                    muted: rightMuted,
+                    autoplay: true,
+                  })}
+                  title={`Stream de ${participant.streamer.displayName} en Kick`}
                   allowFullScreen
                   allow="autoplay; fullscreen"
-                  className="h-full w-full border-0"
+                  className="aspect-video w-full border-0"
                 />
+              ) : (
+                hostname && (
+                  <iframe
+                    key={`right-twitch-${rightChannel}-${rightMuted}`}
+                    src={buildTwitchEmbedUrl(rightChannel, rightMuted)}
+                    title={`Twitch stream de ${participant.streamer.displayName}`}
+                    allowFullScreen
+                    allow="autoplay; fullscreen"
+                    className="aspect-video w-full border-0"
+                  />
+                )
               )}
             </div>
           </section>

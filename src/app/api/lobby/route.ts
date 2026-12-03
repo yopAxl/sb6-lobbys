@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStreamerByLogin } from '@/data/streamers';
 import { resolveLobbyParticipants } from '@/lib/resolve';
+import { buildRoom, forgetLogin, getLobbyFromRoom, lobbyResponseFromRoom, putRoom } from '@/lib/room';
+import {
+  allowLobbyUpstream,
+  findSharedRoom,
+  isCoolingDown,
+  markCooldown,
+  shareRoom,
+} from '@/lib/scanner';
 import { type NormalizedLobbyResponse, parseEndpointText } from '@/lib/types';
 
 const UPSTREAM_BASE = 'https://bot-soloboom.onrender.com/check';
@@ -126,10 +134,25 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const fresh = req.nextUrl.searchParams.get('fresh') === '1';
+
+  // Si ya conocemos su sala (por el feed o por la búsqueda de un compañero),
+  // se responde con la perspectiva invertida: 0 peticiones al bot.
+  if (!fresh) {
+    const fromRoom = getLobbyFromRoom(streamer.login);
+    if (fromRoom) return NextResponse.json(fromRoom);
+
+    const shared = await findSharedRoom(streamer.login);
+    if (shared) {
+      const sharedResp = lobbyResponseFromRoom(shared, streamer.login);
+      if (sharedResp) return NextResponse.json(sharedResp);
+    }
+  }
+
   const cacheKey = streamer.riotId.toLowerCase();
   const now = Date.now();
   const cached = lobbyCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
+  if (!fresh && cached && cached.expiresAt > now) {
     const responseBody: NormalizedLobbyResponse = {
       ...cached.data,
       cached: true,
@@ -146,14 +169,38 @@ export async function GET(req: NextRequest) {
   // Deduplicate concurrent in-flight requests for the same riotId
   let pending = inFlightRequests.get(cacheKey);
   if (!pending) {
+    if (await isCoolingDown()) {
+      return NextResponse.json(
+        { error: 'El bot de SoloBoom está en enfriamiento por exceso de consultas. Inténtalo en un minuto.' },
+        { status: 429, headers: { 'Retry-After': '60' } }
+      );
+    }
+    if (!(await allowLobbyUpstream())) {
+      return NextResponse.json(
+        { error: 'Hay muchas consultas en curso ahora mismo. Inténtalo en unos segundos.' },
+        { status: 429, headers: { 'Retry-After': '30' } }
+      );
+    }
+
     pending = (async (): Promise<NormalizedLobbyResponse> => {
       try {
         const rawText = await fetchUpstreamText(streamer.riotId);
+        if (rawText.includes('Error 429') || rawText.startsWith('⚠️')) {
+          await markCooldown();
+        }
         const parsed = parseEndpointText(rawText);
         const resolvedLobby =
           parsed.status === 'in_game'
             ? await resolveLobbyParticipants(parsed.lobby)
             : [];
+
+        if (parsed.status === 'in_game') {
+          const room = buildRoom(streamer, parsed, resolvedLobby);
+          putRoom(room); // memoria local de la instancia
+          await shareRoom(room); // Redis: otros usuarios e instancias la reutilizan 90 s
+        } else if (parsed.status === 'not_in_game') {
+          forgetLogin(streamer.login);
+        }
 
         const normalized: NormalizedLobbyResponse = {
           player: {

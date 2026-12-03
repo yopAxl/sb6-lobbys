@@ -1,7 +1,12 @@
 'use client';
 
 import { ExternalLink, MonitorPlay, ShieldCheck, Swords, UserX } from 'lucide-react';
-import { getTwitchLogin } from '@/data/twitch-overrides';
+import { StreamerAvatar } from '@/components/StreamerAvatar';
+import {
+  getChannelUrl,
+  getPlatformLabel,
+  getStreamPlatform,
+} from '@/lib/platform';
 import type { LobbyParticipant, QueriedPlayerInfo } from '@/lib/types';
 
 interface MatchupCardProps {
@@ -17,8 +22,10 @@ export function MatchupCard({
 }: MatchupCardProps) {
   const isAlly = participant.team === 'ally';
   const streamer = participant.streamer;
-  const queriedTwitch = getTwitchLogin(queriedPlayer.streamer);
-  const mateTwitch = streamer ? getTwitchLogin(streamer) : null;
+  const queriedPlatform = getStreamPlatform(queriedPlayer.streamer);
+  const queriedLabel = getPlatformLabel(queriedPlayer.streamer);
+  const matePlatform = streamer ? getStreamPlatform(streamer) : null;
+  const mateLabel = streamer ? getPlatformLabel(streamer) : null;
 
   return (
     <article
@@ -56,17 +63,24 @@ export function MatchupCard({
         {/* Left: Queried player */}
         <div className="min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-base)]/70 p-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="truncate font-display text-sm font-bold text-[var(--text-primary)]">
-              {queriedPlayer.streamer.displayName}
-            </p>
+            <div className="flex min-w-0 items-center gap-2">
+              <StreamerAvatar streamer={queriedPlayer.streamer} size={32} />
+              <p className="truncate font-display text-sm font-bold text-[var(--text-primary)]">
+                {queriedPlayer.streamer.displayName}
+              </p>
+            </div>
             <a
-              href={`https://www.twitch.tv/${encodeURIComponent(queriedTwitch)}`}
+              href={getChannelUrl(queriedPlayer.streamer)}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--twitch-bg)]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#c49bff] hover:bg-[var(--twitch-bg)]/30"
-              aria-label={`Abrir Twitch de ${queriedPlayer.streamer.displayName} en nueva pestaña`}
+              className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                queriedPlatform === 'kick'
+                  ? 'bg-[var(--kick-bg)]/20 text-[var(--kick-bg)] hover:bg-[var(--kick-bg)]/35'
+                  : 'bg-[var(--twitch-bg)]/15 text-[#c49bff] hover:bg-[var(--twitch-bg)]/30'
+              }`}
+              aria-label={`Abrir ${queriedLabel} de ${queriedPlayer.streamer.displayName} en nueva pestaña`}
             >
-              Twitch
+              {queriedLabel}
               <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </a>
           </div>
@@ -109,20 +123,27 @@ export function MatchupCard({
               : 'border-dashed border-[var(--border-subtle)] bg-[var(--bg-base)]/40 opacity-80'
           }`}
         >
-          {streamer && mateTwitch ? (
+          {streamer && mateLabel ? (
             <>
               <div className="flex items-center justify-between gap-2">
-                <p className="truncate font-display text-sm font-bold text-[var(--text-primary)]">
-                  {streamer.displayName}
-                </p>
+                <div className="flex min-w-0 items-center gap-2">
+                  <StreamerAvatar streamer={streamer} size={32} />
+                  <p className="truncate font-display text-sm font-bold text-[var(--text-primary)]">
+                    {streamer.displayName}
+                  </p>
+                </div>
                 <a
-                  href={`https://www.twitch.tv/${encodeURIComponent(mateTwitch)}`}
+                  href={getChannelUrl(streamer)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--twitch-bg)]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#c49bff] hover:bg-[var(--twitch-bg)]/30"
-                  aria-label={`Abrir Twitch de ${streamer.displayName} en nueva pestaña`}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                    matePlatform === 'kick'
+                      ? 'bg-[var(--kick-bg)]/20 text-[var(--kick-bg)] hover:bg-[var(--kick-bg)]/35'
+                      : 'bg-[var(--twitch-bg)]/15 text-[#c49bff] hover:bg-[var(--twitch-bg)]/30'
+                  }`}
+                  aria-label={`Abrir ${mateLabel} de ${streamer.displayName} en nueva pestaña`}
                 >
-                  Twitch
+                  {mateLabel}
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </a>
               </div>
@@ -166,7 +187,7 @@ export function MatchupCard({
           title={
             streamer
               ? 'Ver ambos streams lado a lado'
-              : 'Este jugador no tiene canal de Twitch vinculado'
+              : 'Este jugador no tiene canal vinculado'
           }
           className={`inline-flex items-center gap-2 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
             streamer

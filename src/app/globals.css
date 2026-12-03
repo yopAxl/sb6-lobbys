@@ -25,6 +25,9 @@
 
   --twitch-bg: #9146ff;
   --twitch-hover: #7c3aed;
+
+  --kick-bg: #53fc18;
+  --kick-hover: #3fd90f;
 }
 
 @theme inline {
