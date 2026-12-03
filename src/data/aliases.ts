@@ -10,4 +10,5 @@ export const HANDLE_ALIASES: Record<string, string> = {
   tadashi_hanzo: 'hanzo_xo',
   'srlalo.': 'laloplay_',
   '.eskai': 'iskyxlol',
+  'kerfa': 'kerfazzz'
 };
