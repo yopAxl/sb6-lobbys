@@ -60,6 +60,7 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
   const [watchTarget, setWatchTarget] = useState<LobbyParticipant | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
+  const [showOffline, setShowOffline] = useState(false);
 
   // Live shared scanner state
   const [live, setLive] = useState<LiveResponse | null>(null);
@@ -195,8 +196,46 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
   }, [selectedLogin, liveNonce]);
 
   const liveItems = live?.items ?? [];
+  const tickRefMs = live?.lastTickAt || live?.updatedAt || null;
   const liveAgeSec =
-    live?.updatedAt != null ? Math.max(0, Math.round((live.serverNow - live.updatedAt) / 1000)) : null;
+    tickRefMs != null ? Math.max(0, Math.round((live!.serverNow - tickRefMs) / 1000)) : null;
+
+  const { liveLol, liveOther, offlineList } = useMemo(() => {
+    const platformLive = live?.platform?.live;
+    if (!platformLive) {
+      return { liveLol: [], liveOther: [], offlineList: [] };
+    }
+    const inGame = new Set(liveItems.map((i) => i.streamer.login));
+    const lol: { streamer: Streamer; viewers: number; platform: 'twitch' | 'kick' }[] = [];
+    const other: {
+      streamer: Streamer;
+      viewers: number;
+      platform: 'twitch' | 'kick';
+      game?: string;
+    }[] = [];
+    const off: Streamer[] = [];
+
+    for (const s of ALL_STREAMERS) {
+      if (inGame.has(s.login)) continue;
+      const info = platformLive[s.login];
+      if (info?.isLol) {
+        lol.push({ streamer: s, viewers: info.viewers ?? 0, platform: info.platform });
+      } else if (info) {
+        other.push({
+          streamer: s,
+          viewers: info.viewers ?? 0,
+          platform: info.platform,
+          game: info.game,
+        });
+      } else {
+        off.push(s);
+      }
+    }
+
+    lol.sort((a, b) => b.viewers - a.viewers);
+    other.sort((a, b) => b.viewers - a.viewers);
+    return { liveLol: lol, liveOther: other, offlineList: off };
+  }, [live?.platform, liveItems]);
 
   // Fetch when selectedLogin changes
   useEffect(() => {
@@ -721,6 +760,105 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
                 </div>
               </section>
             )}
+
+            {live?.platform && liveLol.length > 0 && (
+              <div className="space-y-2.5 pt-2">
+                <h3 className="flex items-center gap-2 font-display text-sm font-bold text-[var(--text-primary)]">
+                  <span className="h-2 w-2 rounded-full bg-red-500" aria-hidden="true" />
+                  En vivo · LoL ({liveLol.length})
+                </h3>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {liveLol.map(({ streamer, viewers, platform }) => (
+                    <button
+                      key={streamer.login}
+                      type="button"
+                      onClick={() => handleSelectStreamer(streamer)}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-3 text-left transition-colors hover:border-[var(--accent-gold)]/50 hover:bg-[var(--bg-elevated)]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <StreamerAvatar streamer={streamer} size={34} />
+                        <div className="min-w-0">
+                          <p className="truncate font-display text-sm font-bold text-[var(--text-primary)]">
+                            {streamer.displayName}
+                          </p>
+                          <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                            {platform === 'kick' ? 'Kick' : 'Twitch'} · {viewers.toLocaleString()} viewers
+                          </p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded border border-[var(--accent-gold)]/30 bg-[var(--accent-gold)]/10 px-2 py-0.5 font-mono text-[10px] text-[var(--accent-gold)]">
+                        Verificando…
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {live?.platform && liveOther.length > 0 && (
+              <div className="space-y-2.5 pt-2">
+                <h3 className="flex items-center gap-2 font-display text-sm font-bold text-[var(--text-secondary)]">
+                  <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
+                  En vivo · Otra categoría ({liveOther.length})
+                </h3>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {liveOther.map(({ streamer, viewers, platform, game }) => (
+                    <button
+                      key={streamer.login}
+                      type="button"
+                      onClick={() => handleSelectStreamer(streamer)}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-3 text-left transition-colors hover:bg-[var(--bg-elevated)]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <StreamerAvatar streamer={streamer} size={34} />
+                        <div className="min-w-0">
+                          <p className="truncate font-display text-sm font-bold text-[var(--text-primary)]">
+                            {streamer.displayName}
+                          </p>
+                          <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">
+                            {platform === 'kick' ? 'Kick' : 'Twitch'}
+                            {game ? ` · ${game}` : ''} · {viewers.toLocaleString()}
+                          </p>
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {live?.platform && offlineList.length > 0 && (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOffline((v) => !v)}
+                  className="inline-flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <span>{showOffline ? 'Ocultar' : 'Mostrar'} offline ({offlineList.length})</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${showOffline ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {showOffline && (
+                  <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                    {offlineList.map((streamer) => (
+                      <button
+                        key={streamer.login}
+                        type="button"
+                        onClick={() => handleSelectStreamer(streamer)}
+                        className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 p-2 text-left transition-colors hover:bg-[var(--bg-elevated)]"
+                      >
+                        <StreamerAvatar streamer={streamer} size={28} />
+                        <span className="truncate text-xs font-medium text-[var(--text-secondary)]">
+                          {streamer.displayName}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
         )}
       </main>
@@ -729,7 +867,6 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
       <footer className="mt-10 border-t border-[var(--border-subtle)] pt-4 text-center text-xs text-[var(--text-muted)]">
         <p>SoloBoom 2026 · Lobby Finder — Consulta bajo demanda · Datos en vivo del torneo #SB6</p>
         <p className="mt-1">
-          Hecho por{' '}
           <a
             href="https://www.twitch.tv/awupyun"
             target="_blank"

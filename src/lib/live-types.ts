@@ -1,3 +1,4 @@
+import type { PlatformLiveMap } from '@/lib/platformLive';
 import type { Streamer } from '@/lib/types';
 
 export interface FeedItem {
@@ -22,6 +23,13 @@ export interface LiveResponse {
   verifiedRecently: number;
   /** El bot devolvió 429 hace menos de ~65 s. */
   rateLimited: boolean;
+  /** Hora del último tick del escáner (ms epoch). */
+  lastTickAt?: number;
+  /** Snapshot de quién está en vivo en Twitch/Kick. */
+  platform?: {
+    fetchedAt: number;
+    live: PlatformLiveMap;
+  };
   /** Escáner apagado por variable de entorno (freno de emergencia). */
   disabled: boolean;
 }

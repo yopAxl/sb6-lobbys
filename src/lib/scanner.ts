@@ -426,10 +426,12 @@ export async function readLive(): Promise<{ response: LiveResponse; lastTickAt: 
     response: {
       items,
       updatedAt: state.updatedAt || null,
+      lastTickAt: state.lastTickAt,
       serverNow: now,
       total: ALL_STREAMERS.length,
       verifiedRecently,
       rateLimited: now - state.lastRateLimitAt < COOLDOWN_S * 1000,
+      platform: PLATFORM_LIVE_ENABLED ? state.platform : undefined,
       disabled: false,
     },
   };
