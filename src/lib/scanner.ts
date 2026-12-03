@@ -1,6 +1,7 @@
 import { ALL_STREAMERS, getStreamerByLogin } from '@/data/streamers';
 import { getKV } from '@/lib/kv';
 import type { FeedItem, LiveResponse } from '@/lib/live-types';
+import { type PlatformSnapshot, fetchPlatformLive } from '@/lib/platformLive';
 import { resolveHandleLocally } from '@/lib/resolve';
 import { type Room, type RoomMember, buildRoom } from '@/lib/room';
 import { type Streamer, parseEndpointText } from '@/lib/types';
@@ -38,6 +39,8 @@ const HOT_WINDOW_MS = 3 * 60 * 60_000; // "activo hace poco" → se revisa más 
 const VERIFY_WINDOW_MS = 10 * 60_000;
 const SHARED_ROOM_TTL_S = 90;
 const SHARED_STATE_MAX_AGE_MS = 150_000;
+const PLATFORM_REFRESH_MS = 60_000;
+const PLATFORM_LIVE_ENABLED = process.env.PLATFORM_LIVE_ENABLED !== 'false';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -67,6 +70,8 @@ interface LiveState {
   lastActive: Record<string, number>;
   /** timestamps de peticiones al bot hechas por el escáner (últimos 2 min) */
   callLog: number[];
+  /** snapshot de quién está en vivo en Twitch/Kick */
+  platform?: PlatformSnapshot;
 }
 
 function emptyState(): LiveState {
@@ -254,6 +259,14 @@ export async function runTick(): Promise<void> {
   state.callLog = state.callLog.filter((t) => started - t < WINDOW_MS);
   state.rooms = state.rooms.filter((r) => started - r.t < ROOM_MAX_AGE_MS);
   state.lastTickAt = started;
+
+  if (
+    PLATFORM_LIVE_ENABLED &&
+    (!state.platform || started - state.platform.fetchedAt > PLATFORM_REFRESH_MS)
+  ) {
+    const snap = await fetchPlatformLive(ALL_STREAMERS);
+    if (snap) state.platform = snap;
+  }
 
   const n = Math.min(CHUNK, TICK_BUDGET - state.callLog.length);
   let checked = 0;

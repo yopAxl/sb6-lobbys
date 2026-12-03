@@ -44,13 +44,17 @@ async function requestAppToken(url: string, id: string, secret: string): Promise
 
 /* ───────────────────────────── Twitch ───────────────────────────── */
 
-async function getTwitchToken(): Promise<string | null> {
+export async function getTwitchToken(): Promise<string | null> {
   const id = process.env.TWITCH_CLIENT_ID;
   const secret = process.env.TWITCH_CLIENT_SECRET;
   if (!id || !secret) return null;
   if (twitchToken && twitchToken.expiresAt > Date.now()) return twitchToken.value;
   twitchToken = await requestAppToken('https://id.twitch.tv/oauth2/token', id, secret);
   return twitchToken?.value ?? null;
+}
+
+export function invalidateTwitchToken(): void {
+  twitchToken = null;
 }
 
 async function fetchTwitchAvatars(byTwitchLogin: Map<string, string>): Promise<AvatarMap> {
@@ -91,13 +95,17 @@ async function fetchTwitchAvatars(byTwitchLogin: Map<string, string>): Promise<A
 
 /* ───────────────────────────── Kick ───────────────────────────── */
 
-async function getKickToken(): Promise<string | null> {
+export async function getKickToken(): Promise<string | null> {
   const id = process.env.KICK_CLIENT_ID;
   const secret = process.env.KICK_CLIENT_SECRET;
   if (!id || !secret) return null;
   if (kickToken && kickToken.expiresAt > Date.now()) return kickToken.value;
   kickToken = await requestAppToken('https://id.kick.com/oauth/token', id, secret);
   return kickToken?.value ?? null;
+}
+
+export function invalidateKickToken(): void {
+  kickToken = null;
 }
 
 async function kickGet<T>(path: string, token: string): Promise<T | null> {
