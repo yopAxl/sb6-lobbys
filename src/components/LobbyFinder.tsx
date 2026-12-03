@@ -156,6 +156,16 @@ export function LobbyFinder({ initialLogin = null }: LobbyFinderProps) {
           limit: '12',
         });
         if (forceRefresh) params.set('refresh', '1');
+        if (append && feedItems.length > 0) {
+          const tracked = new Set<string>();
+          for (const item of feedItems) {
+            tracked.add(item.streamer.login);
+            for (const m of item.matesLogins ?? []) tracked.add(m);
+          }
+          if (tracked.size > 0) {
+            params.set('skip', Array.from(tracked).join(','));
+          }
+        }
 
         const res = await fetch(`/api/feed?${params.toString()}`, {
           cache: 'no-store',

@@ -17,6 +17,7 @@ export interface FeedItem {
   alliesCount: number;
   enemiesCount: number;
   mates: string[];
+  matesLogins: string[];
 }
 
 export interface FeedResponse {
@@ -63,10 +64,17 @@ async function checkStreamerSummary(
       return { item: null, rateLimited: false };
     }
 
-    const mates = parsed.lobby.map((p) => {
-      const resolved = resolveHandleLocally(p.handle);
-      return resolved ? resolved.displayName : `@${p.handle}`;
-    });
+    const resolvedMates = parsed.lobby.map((p) => ({
+      ...p,
+      resolved: resolveHandleLocally(p.handle),
+    }));
+
+    const mates = resolvedMates.map((p) =>
+      p.resolved ? p.resolved.displayName : `@${p.handle}`
+    );
+    const matesLogins = resolvedMates
+      .map((p) => p.resolved?.login)
+      .filter((login): login is string => Boolean(login));
 
     return {
       item: {
@@ -77,6 +85,7 @@ async function checkStreamerSummary(
         alliesCount: parsed.lobby.filter((p) => p.team === 'ally').length,
         enemiesCount: parsed.lobby.filter((p) => p.team === 'enemy').length,
         mates,
+        matesLogins,
       },
       rateLimited: false,
     };
@@ -89,6 +98,13 @@ export async function GET(req: NextRequest) {
   const offsetParam = Number(req.nextUrl.searchParams.get('offset') ?? '0');
   const limitParam = Number(req.nextUrl.searchParams.get('limit') ?? '12');
   const forceRefresh = req.nextUrl.searchParams.get('refresh') === '1';
+  const skipParam = req.nextUrl.searchParams.get('skip') ?? '';
+  const skipSet = new Set(
+    skipParam
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
 
   const offset = Number.isFinite(offsetParam) && offsetParam >= 0 ? Math.floor(offsetParam) : 0;
   const limit =
@@ -99,30 +115,42 @@ export async function GET(req: NextRequest) {
   const cacheKey = `${offset}:${limit}`;
   const now = Date.now();
 
-  if (!forceRefresh) {
+  if (!forceRefresh && skipSet.size === 0) {
     const cached = batchCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
       return NextResponse.json({ ...cached.data, cached: true });
     }
   }
 
-  let pending = inFlightBatches.get(cacheKey);
+  let pending = skipSet.size === 0 ? inFlightBatches.get(cacheKey) : undefined;
   if (!pending) {
     pending = (async (): Promise<FeedResponse> => {
       try {
         const slice = ALL_STREAMERS.slice(offset, offset + limit);
         const items: FeedItem[] = [];
+        const tracked = new Set<string>(skipSet);
         let rateLimited = false;
         let scanned = 0;
 
         for (let i = 0; i < slice.length; i += CONCURRENCY) {
-          const batch = slice.slice(i, i + CONCURRENCY);
+          const rawBatch = slice.slice(i, i + CONCURRENCY);
+          scanned += rawBatch.length;
+
+          // Skip streamers already tracked as teammates/opponents in earlier results
+          const batch = rawBatch.filter((s) => !tracked.has(s.login));
+          if (batch.length === 0) continue;
+
           const results = await Promise.all(batch.map(checkStreamerSummary));
-          scanned += batch.length;
 
           for (const r of results) {
             if (r.rateLimited) rateLimited = true;
-            if (r.item) items.push(r.item);
+            if (r.item) {
+              items.push(r.item);
+              tracked.add(r.item.streamer.login);
+              for (const mateLogin of r.item.matesLogins) {
+                tracked.add(mateLogin);
+              }
+            }
           }
 
           if (rateLimited) break;
