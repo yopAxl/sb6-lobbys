@@ -41,6 +41,12 @@ const SHARED_ROOM_TTL_S = 90;
 const SHARED_STATE_MAX_AGE_MS = 150_000;
 const PLATFORM_REFRESH_MS = 60_000;
 const PLATFORM_LIVE_ENABLED = process.env.PLATFORM_LIVE_ENABLED !== 'false';
+const LOL_MIN_RECHECK_MS = 45_000;
+const LIVE_OTHER_MIN_RECHECK_MS = 3 * 60_000;
+const OFFLINE_MIN_RECHECK_MS = 10 * 60_000;
+const OFFLINE_HOT_MIN_RECHECK_MS = 3 * 60_000;
+const OFFLINE_HOT_WINDOW_MS = 60 * 60_000;
+const OFFLINE_MAX_PER_TICK = 2;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -220,21 +226,86 @@ function pickTargets(state: LiveState, now: number, n: number): Streamer[] {
     }
   }
 
-  // 2) Descubrir: streamers fuera de salas, los más "viejos" primero.
-  //    Los vistos en partida hace poco pesan x3 (suelen volver a jugar).
-  if (picks.length < n) {
-    const scored = ALL_STREAMERS.filter((s) => !covered.has(s.login) && !chosen.has(s.login))
-      .map((s) => {
-        const age = now - (state.checkedAt[s.login] ?? 0);
-        const hot = now - (state.lastActive[s.login] ?? 0) < HOT_WINDOW_MS;
-        return { s, age, score: age * (hot ? 3 : 1) };
-      })
-      .filter((x) => x.age >= MIN_RECHECK_MS)
-      .sort((a, b) => b.score - a.score);
-    for (const x of scored) {
-      if (picks.length >= n) break;
-      picks.push(x.s);
+  // 2) Descubrir: si no hay snapshot o el flag está apagado, usar lógica clásica.
+  if (!PLATFORM_LIVE_ENABLED || !state.platform) {
+    if (picks.length < n) {
+      const scored = ALL_STREAMERS.filter((s) => !covered.has(s.login) && !chosen.has(s.login))
+        .map((s) => {
+          const age = now - (state.checkedAt[s.login] ?? 0);
+          const hot = now - (state.lastActive[s.login] ?? 0) < HOT_WINDOW_MS;
+          return { s, age, score: age * (hot ? 3 : 1) };
+        })
+        .filter((x) => x.age >= MIN_RECHECK_MS)
+        .sort((a, b) => b.score - a.score);
+      for (const x of scored) {
+        if (picks.length >= n) break;
+        picks.push(x.s);
+      }
     }
+    return picks;
+  }
+
+  const p1Count = picks.length;
+  const liveMap = state.platform.live;
+  const p2: { s: Streamer; never: boolean; score: number }[] = [];
+  const p3: { s: Streamer; never: boolean; score: number }[] = [];
+  const p4: { s: Streamer; never: boolean; score: number }[] = [];
+
+  for (const s of ALL_STREAMERS) {
+    if (covered.has(s.login) || chosen.has(s.login)) continue;
+    const checked = state.checkedAt[s.login] ?? 0;
+    const never = checked === 0;
+    const age = now - checked;
+    const info = liveMap[s.login];
+
+    if (info?.isLol) {
+      if (age >= LOL_MIN_RECHECK_MS) {
+        p2.push({ s, never, score: age * (1 + Math.log10((info.viewers ?? 0) + 1)) });
+      }
+    } else if (info) {
+      if (age >= LIVE_OTHER_MIN_RECHECK_MS) {
+        p3.push({ s, never, score: age * 0.5 });
+      }
+    } else {
+      const hot = now - (state.lastActive[s.login] ?? 0) < OFFLINE_HOT_WINDOW_MS;
+      const minRecheck = hot ? OFFLINE_HOT_MIN_RECHECK_MS : OFFLINE_MIN_RECHECK_MS;
+      if (age >= minRecheck) {
+        p4.push({ s, never, score: age * (hot ? 3 : 1) });
+      }
+    }
+  }
+
+  const byPriority = (
+    a: { never: boolean; score: number },
+    b: { never: boolean; score: number }
+  ) => (a.never !== b.never ? (a.never ? -1 : 1) : b.score - a.score);
+
+  p2.sort(byPriority);
+  p3.sort(byPriority);
+  p4.sort(byPriority);
+
+  let p2Count = 0;
+  let p3Count = 0;
+  let p4Count = 0;
+
+  for (const x of p2) {
+    if (picks.length >= n) break;
+    picks.push(x.s);
+    p2Count++;
+  }
+  for (const x of p3) {
+    if (picks.length >= n) break;
+    picks.push(x.s);
+    p3Count++;
+  }
+  for (const x of p4) {
+    if (picks.length >= n || p4Count >= OFFLINE_MAX_PER_TICK) break;
+    picks.push(x.s);
+    p4Count++;
+  }
+
+  if (process.env.NODE_ENV === 'development' || process.env.DEBUG_SCANNER === '1') {
+    console.info('[scanner] pickTargets:', { p1: p1Count, p2: p2Count, p3: p3Count, p4: p4Count });
   }
   return picks;
 }
